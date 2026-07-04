@@ -19,6 +19,8 @@
 
   let audioCtx = null;
   let wakeLock = null;
+  let keepAliveOsc = null;
+  let keepAliveGain = null;
 
   let plan = null;
   let phaseIndex = 0;
@@ -92,6 +94,30 @@
     }
   }
 
+  // iOS Safari suspends an idle AudioContext, and resuming it only works
+  // reliably from a direct user gesture - not from a setInterval callback.
+  // Keeping a near-silent oscillator running for the whole session prevents
+  // the context from ever going idle, so beeps at interval end still play.
+  function startAudioKeepAlive() {
+    stopAudioKeepAlive();
+    keepAliveOsc = audioCtx.createOscillator();
+    keepAliveGain = audioCtx.createGain();
+    keepAliveGain.gain.value = 0.00001;
+    keepAliveOsc.frequency.value = 20;
+    keepAliveOsc.connect(keepAliveGain).connect(audioCtx.destination);
+    keepAliveOsc.start();
+  }
+
+  function stopAudioKeepAlive() {
+    if (keepAliveOsc) {
+      keepAliveOsc.stop();
+      keepAliveOsc.disconnect();
+      keepAliveGain.disconnect();
+      keepAliveOsc = null;
+      keepAliveGain = null;
+    }
+  }
+
   function playBeep() {
     if (!plan.sound) return;
     ensureAudioContext();
@@ -143,6 +169,9 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && !runScreen.classList.contains('hidden') && !isPaused) {
       requestWakeLock();
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
     }
   });
 
@@ -239,6 +268,7 @@
     if (nextIndex >= phases.length) {
       clearTick();
       releaseWakeLock();
+      stopAudioKeepAlive();
       showScreen(doneScreen);
       return;
     }
@@ -266,6 +296,7 @@
     plan = readPlanFromForm();
     phases = buildPhases(plan);
     ensureAudioContext();
+    if (plan.sound) startAudioKeepAlive();
     requestWakeLock();
     buildDots();
     showScreen(runScreen);
@@ -303,6 +334,7 @@
   stopBtn.addEventListener('click', () => {
     clearTick();
     releaseWakeLock();
+    stopAudioKeepAlive();
     showScreen(setupScreen);
   });
 
